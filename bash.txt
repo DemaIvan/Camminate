@@ -1,7 +1,0 @@
-docker run -d -p 3000:3000 \
-  -e PGHOST=il-tuo-host \
-  -e PGPORT=5432 \
-  -e PGUSER=utente \
-  -e PGPASSWORD=password \
-  -e PGDATABASE=camminate \
-  ghcr.io/demaivan/camminate:latest
