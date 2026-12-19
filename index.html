@@ -19,7 +19,7 @@
   <div class="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-center gap-4">
     <div>
       <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight">🏔️ Dashboard Camminate</h1>
-      <p class="text-emerald-200 text-xs sm:text-sm">Gestione percorsi con Firebase Realtime Database</p>
+      <p class="text-emerald-200 text-xs sm:text-sm">Gestione percorsi con PostgreSQL</p>
     </div>
     <button id="btn-open-modal" class="bg-amber-500 hover:bg-amber-600 text-slate-900 font-bold px-4 py-2.5 rounded-xl shadow transition flex items-center gap-2 text-sm">
       ➕ <span>Nuova Camminata</span>
@@ -98,7 +98,7 @@
   </div>
 
   <div id="view-cards" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-    <div class="col-span-full text-center py-20 text-gray-400">Caricamento camminate da Firebase...</div>
+    <div class="col-span-full text-center py-20 text-gray-400">Caricamento camminate...</div>
   </div>
 
   <div id="view-map" class="hidden"><div id="map" class="rounded-2xl shadow-md border border-gray-200"></div></div>
@@ -208,20 +208,35 @@
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script type="module">
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
-import { getDatabase, ref, onValue, update, remove, push } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+const API = "/api/camminate";
 
-const firebaseConfig = {
-  apiKey: "AIzaSyDmcLYWQMpoB_Ws4S6fQ7i_5oOtmLzHopA",
-  authDomain: "camminate-1f370.firebaseapp.com",
-  databaseURL: "https://camminate-1f370-default-rtdb.europe-west1.firebasedatabase.app",
-  projectId: "camminate-1f370",
-  storageBucket: "camminate-1f370.firebasestorage.app",
-  messagingSenderId: "179844942262",
-  appId: "1:179844942262:web:105b3982c2059fedea1917"
-};
-const app = initializeApp(firebaseConfig);
-const db = getDatabase(app);
+async function api(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.status === 204 ? null : res.json();
+}
+
+async function updateHike(id, patch) {
+  try { await api("PATCH", `${API}/${encodeURIComponent(id)}`, patch); }
+  catch (e) { console.error(e); alert("Errore nel salvataggio. Riprova."); }
+  await loadHikes();
+}
+
+async function createHike(data) {
+  try { await api("POST", API, data); }
+  catch (e) { console.error(e); alert("Errore nel salvataggio. Riprova."); }
+  await loadHikes();
+}
+
+async function deleteHike(id) {
+  try { await api("DELETE", `${API}/${encodeURIComponent(id)}`); }
+  catch (e) { console.error(e); alert("Errore nell'eliminazione. Riprova."); }
+  await loadHikes();
+}
 
 const BOLZANO = { lat: 46.4983, lng: 11.3548 };
 let hikesData = [], currentTab = "da_fare", map = null, activeMarkers = [];
@@ -333,18 +348,37 @@ function initMap() {
   }
 }
 
-onValue(ref(db,"camminate"),snapshot=>{
-  const data=snapshot.val();
-  if(data) {
-    if(Array.isArray(data)) hikesData=data.map((item,idx)=>({id:String(idx),...item})).filter(h=>h.nome);
-    else hikesData=Object.keys(data).map(key=>({id:key,...data[key]}));
-  } else hikesData=[];
+let lastSnapshot = "";
+
+async function loadHikes() {
+  let data;
+  try {
+    data = await api("GET", API);
+  } catch (e) {
+    console.error(e);
+    if (!hikesData.length) {
+      document.getElementById("view-cards").innerHTML =
+        '<div class="col-span-full text-center py-20 text-red-500">Impossibile caricare le camminate dal server.</div>';
+    }
+    return;
+  }
+  const snapshot = JSON.stringify(data);
+  if (snapshot === lastSnapshot) return; // nessuna modifica, evita il re-render
+  lastSnapshot = snapshot;
+  hikesData = data;
   updateCounts();
   renderCurrentTab();
 
   // Geocodifica i comuni in background; quando sono disponibili
   // aggiorna automaticamente filtro, ordinamento e distanza sulle schede.
   geocodeAllCommunes().then(()=>renderCurrentTab());
+}
+
+loadHikes();
+
+// Aggiorna i dati quando si torna sulla scheda del browser.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") loadHikes();
 });
 
 function updateCounts() {
@@ -480,18 +514,18 @@ function renderCurrentTab() {
     e.stopPropagation();
     const h=hikesData.find(x=>x.id===e.currentTarget.dataset.id);
     if(!h)return;
-    if(h.fatto && h.difficolta){update(ref(db,`camminate/${h.id}`),{fatto:false});}
+    if(h.fatto && h.difficolta){updateHike(h.id,{fatto:false});}
     else openCompletionModal(h);
   }));
   document.querySelectorAll(".btn-toggle-fav").forEach(b=>b.addEventListener("click",async e=>{
     e.stopPropagation();const id=e.currentTarget.dataset.id;
-    await update(ref(db,`camminate/${id}`),{preferito:e.currentTarget.dataset.fav==="true"});
+    await updateHike(id,{preferito:e.currentTarget.dataset.fav==="true"});
   }));
   document.querySelectorAll(".btn-edit").forEach(b=>b.addEventListener("click",e=>{
     const h=hikesData.find(x=>x.id===e.currentTarget.dataset.id);if(h)openModalForEdit(h);
   }));
   document.querySelectorAll(".btn-delete").forEach(b=>b.addEventListener("click",async e=>{
-    if(confirm("Vuoi davvero eliminare questa camminata?"))await remove(ref(db,`camminate/${e.currentTarget.dataset.id}`));
+    if(confirm("Vuoi davvero eliminare questa camminata?"))await deleteHike(e.currentTarget.dataset.id);
   }));
 }
 
@@ -538,7 +572,7 @@ function parseGpxXml(xmlText){
   if(!els.length) throw new Error("Nessun punto GPS trovato");
   let points=els.map(e=>({lat:Number(e.getAttribute("lat")),lng:Number(e.getAttribute("lon")),ele:Number(e.querySelector("ele")?.textContent)})).filter(p=>Number.isFinite(p.lat)&&Number.isFinite(p.lng));
   if(!points.length) throw new Error("Coordinate GPS non valide");
-  // Riduciamo la traccia per non appesantire Firebase, mantenendo la geometria.
+  // Riduciamo la traccia per non appesantire il database, mantenendo la geometria.
   const max=1200;
   if(points.length>max){const step=(points.length-1)/(max-1);points=Array.from({length:max},(_,i)=>points[Math.round(i*step)]);}
   let km=0,elev=0;
@@ -646,7 +680,7 @@ document.getElementById("form-add-hike").addEventListener("submit",async e=>{
     parco_giochi:document.getElementById("add-parco-giochi").checked,parcheggio_pagamento:document.getElementById("add-parcheggio-pagamento").checked,
     fatto:document.getElementById("add-fatto").checked,preferito:document.getElementById("add-preferito").checked
   };
-  if(editId)await update(ref(db,`camminate/${editId}`),payload);else await push(ref(db,"camminate"),payload);
+  if(editId)await updateHike(editId,payload);else await createHike(payload);
   modal.classList.add("hidden");
 });
 
@@ -662,7 +696,7 @@ function closeCompletionModal(){document.getElementById("modal-complete").classL
 document.getElementById("complete-cancel").onclick=closeCompletionModal;
 document.getElementById("complete-save").onclick=async()=>{
   if(!completionHikeId)return;
-  await update(ref(db,`camminate/${completionHikeId}`),{
+  await updateHike(completionHikeId,{
     fatto:true,
     difficolta:document.getElementById("complete-difficolta").value,
     tipo:document.getElementById("complete-tipo").value
